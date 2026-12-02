@@ -1,0 +1,14 @@
+Parámetro / Métrica,Valor
+Horizonte de Predicción (Np),10 pasos
+Horizonte de Control (Nc),3 pasos
+"Pesos Seguimiento Q (N20, N20A)","[100.0, 100.0]"
+"Pesos Esfuerzo R (PreCl, N20, N20A)","[2.0, 1.5, 1.5]"
+"Restricción Amplitud u [min, max]","[0.0, 5.0] ppm"
+Restricción Tasa Cambio |du|_max,0.35 ppm/paso
+"Banda Calidad Salida y [min, max]","[0.6, 2.5] ppm"
+RMSE Seguimiento Cl_Residual_N20,0.0893 ppm
+RMSE Seguimiento Cl_Residual_N20A,0.1626 ppm
+MAE Seguimiento Cl_Residual_N20,0.0638 ppm
+MAE Seguimiento Cl_Residual_N20A,0.1430 ppm
+Dosis Promedio Histórica vs. MPC,1.230 vs 1.364 ppm (+10.9%)
+Tiempo medio de cómputo por paso,190.1 ms

@@ -1,0 +1,5 @@
+Especificación,Resultado,Estado
+Cloro residual dentro del rango sanitario (0.5 a 2.0 mg/L),El cloro simulado se mantuvo entre 1.08 y 1.24 ppm,Cumplida
+Banda de +/- 0.1 mg/L respecto a la consigna,N20: error máx 0.05 ppm antes del escalón y 0.07 ppm después. N20A: error máx 0.03 ppm antes y 0.17 ppm después,Parcial
+Reducción de la dosis de al menos 10 %,Dosis promedio histórica: 1.230 ppm vs. MPC: 0.157 ppm (reducción del 87.3%),Cumplida
+Cálculo en menos de 500 ms por ciclo,Tiempo medio de 129.5 ms por ciclo (máximo de 192.1 ms),Cumplida
