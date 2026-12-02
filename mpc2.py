@@ -1,13 +1,3 @@
-"""
-PTAP Miguel de la Cuba Ibarra
-SCRIPT 4 - Controlador Predictivo MPC + XGBoost (Alineado al Cuadro 3.3)
-=========================================================================
-Cumple y evalúa automáticamente las 4 especificaciones de diseño:
-  1. Cloro residual dentro del rango sanitario [0.50, 2.00] mg/L (ppm)
-  2. Banda de seguimiento de +/- 0.10 mg/L respecto a la consigna
-  3. Reducción del consumo de dosis de al menos 10% frente a operación histórica
-  4. Tiempo de cálculo inferior a 500 ms por ciclo de control
-"""
 import argparse
 import os
 import sys
@@ -24,41 +14,33 @@ from sklearn.multioutput import MultiOutputRegressor
 from sklearn.preprocessing import StandardScaler
 import xgboost as xgb
 
-# ==============================================================================
-# CONFIGURACIÓN DEL CONTROLADOR MPC (Especificaciones Cuadro 3.3)
-# ==============================================================================
 CSV_ENTRADA       = "resultados/datos_filtrados.csv"
 CARPETA_SALIDA    = "resultados/mpc"
-N_LAGS            = 8       # Rezagos temporales del modelo XGBoost
-TRAIN_FRAC        = 0.80    # 80% entrenamiento / 20% pruebas
-PASOS_SIMULACION  = 120     # Pasos de simulación en lazo cerrado
+N_LAGS            = 8
+TRAIN_FRAC        = 0.80
+PASOS_SIMULACION  = 120
 
-# Horizontes del MPC
-NP_PREDICCION     = 10      # Horizonte de predicción (Np)
-NC_CONTROL        = 3       # Horizonte de control (Nc)
+NP_PREDICCION     = 10
+NC_CONTROL        = 3
 
-# Pesos de la función de costo J(k)
-PESO_Q            = np.array([180.0, 180.0])       # Seguimiento preciso (+/- 0.1 mg/L)
-PESO_R            = np.array([1.2, 1.0, 1.0])      # Suavizado de cambio en bombas (Delta u)
-PESO_ECONOMIA_U   = np.array([0.8, 0.6, 0.6])      # Minimización de dosis (>= 10% ahorro)
-PESO_SOFT_Y       = 25000.0                        # Barrera sanitaria [0.5, 2.0] mg/L
-GANANCIA_INTEGRAL = 0.25                           # Elimina error estacionario (< 0.1 mg/L)
+PESO_Q            = np.array([180.0, 180.0])
+PESO_R            = np.array([1.2, 1.0, 1.0])
+PESO_ECONOMIA_U   = np.array([0.8, 0.6, 0.6])
+PESO_SOFT_Y       = 25000.0
+GANANCIA_INTEGRAL = 0.25
 
-# Restricciones físicas y sanitarias (mg/L == ppm)
-U_MIN             = np.array([0.0, 0.0, 0.0])      # Dosis mínima bombas
-U_MAX             = np.array([5.0, 5.0, 5.0])      # Dosis máxima bombas
-DU_MAX            = np.array([0.35, 0.35, 0.35])   # Tasa máxima de cambio por ciclo
-Y_MIN             = np.array([0.50, 0.50])         # Límite sanitario inferior (Cuadro 3.3)
-Y_MAX             = np.array([2.00, 2.00])         # Límite sanitario superior (Cuadro 3.3)
-BANDA_TOLERANCIA  = 0.10                           # Banda +/- 0.1 mg/L respecto a consigna
+U_MIN             = np.array([0.0, 0.0, 0.0])
+U_MAX             = np.array([5.0, 5.0, 5.0])
+DU_MAX            = np.array([0.35, 0.35, 0.35])
+Y_MIN             = np.array([0.50, 0.50])
+Y_MAX             = np.array([2.00, 2.00])
+BANDA_TOLERANCIA  = 0.10
 
-# Optimizador CEM (< 500 ms por ciclo garantizado)
-CEM_MUESTRAS      = 160     # Trayectorias candidatas evaluadas en paralelo
-CEM_ELITE         = 24      # Trayectorias élite conservadas
-CEM_ITERACIONES   = 5       # Iteraciones de refinamiento por ciclo
+CEM_MUESTRAS      = 160
+CEM_ELITE         = 24
+CEM_ITERACIONES   = 5
 
 MOSTRAR_GRAFICOS  = True
-# ==============================================================================
 
 PERTURBACIONES = ["Q_Ingreso_Ls", "Turbidez_NTU", "pH_Bocatoma", "pH_Decantada"]
 CONTROL        = ["PreCl_ppm", "PreCl_N20_ppm", "PreCl_N20A_ppm"]
@@ -82,7 +64,6 @@ def construir_batch_features(hist_batch):
 
 
 class ControladorMPC_XGBoost:
-    """Controlador Predictivo No Lineal con acción integral y economía de dosificación."""
 
     def __init__(
         self,
@@ -131,7 +112,6 @@ class ControladorMPC_XGBoost:
         costo_u = np.zeros(M, dtype=np.float64)
         costo_soft = np.zeros(M, dtype=np.float64)
 
-        # 1. Penalización por variación de dosis (Delta u)
         costo_du = np.zeros(M, dtype=np.float64)
         u_prev = np.repeat(u_anterior[np.newaxis, :], M, axis=0)
         for j in range(self.Nc):
@@ -139,7 +119,6 @@ class ControladorMPC_XGBoost:
             costo_du += np.sum((du ** 2) * self.R, axis=1)
             u_prev = U_cand[:, j, :]
 
-        # 2. Proyección recursiva en Np
         d_rep = np.repeat(d_actual[np.newaxis, :], M, axis=0)
         for j in range(self.Np):
             u_step = U_cand[:, min(j, self.Nc - 1), :]
@@ -147,14 +126,11 @@ class ControladorMPC_XGBoost:
             X_scaled = self.sx.transform(construir_batch_features(hist))
             y_pred = self.modelo.predict(X_scaled)
 
-            # Error respecto a consigna efectiva (incluye compensación integral)
             err = y_pred - setpoints_ef[j]
             costo_y += np.sum((err ** 2) * self.Q, axis=1)
 
-            # Costo económico por consumo de reactivo (reducción de dosis >= 10%)
             costo_u += np.sum(u_step * self.w_u, axis=1)
 
-            # Penalización fuerte si sale del rango sanitario [0.5, 2.0] mg/L
             viol_low = np.maximum(0.0, self.y_min - y_pred)
             viol_high = np.maximum(0.0, y_pred - self.y_max)
             costo_soft += self.peso_soft * np.sum(viol_low ** 2 + viol_high ** 2, axis=1)
@@ -230,7 +206,6 @@ def main():
     os.makedirs(ruta_out, exist_ok=True)
     sns.set_theme(style="whitegrid")
 
-    # 1. Cargar datos y dividir 80% entrenamiento / 20% prueba
     df = pd.read_csv(ruta_csv)
     if "timestamp" in df.columns:
         df = df.sort_values("timestamp").set_index("timestamp")
@@ -244,7 +219,6 @@ def main():
     sx = StandardScaler()
     Xtr_s = sx.fit_transform(Xtr)
 
-    # 2. Entrenar modelo interno XGBoost y planta virtual independiente
     print("Entrenando modelo interno XGBoost (80% datos)...")
     modelo_mpc = MultiOutputRegressor(
         xgb.XGBRegressor(
@@ -265,11 +239,9 @@ def main():
     )
     planta_virtual.fit(Xtr_s, ytr)
 
-    # 3. Configurar simulación y consigna dentro del rango sanitario [0.5, 2.0] mg/L
     n_sim = min(a.pasos, len(df_test) - N_LAGS - NP_PREDICCION)
     datos_sim = df_test.values
 
-    # Buscar un tramo de prueba donde haya dosificación activa para evaluar ahorro real
     mejor_inicio = 0
     for idx_cand in range(0, max(1, len(datos_sim) - N_LAGS - n_sim - NP_PREDICCION), 30):
         tramo_u = datos_sim[idx_cand + N_LAGS : idx_cand + N_LAGS + n_sim, 4:7]
@@ -281,7 +253,6 @@ def main():
     y_manual = datos_sim[N_LAGS : N_LAGS + n_sim, 7:9]
     u_manual = datos_sim[N_LAGS : N_LAGS + n_sim, 4:7]
 
-    # Consigna alineada con el nivel inicial real + escalón positivo de +0.12 mg/L
     y_ini_real = datos_sim[N_LAGS - 1, 7:9]
     sp_base = np.round(np.clip(y_ini_real, 0.70, 1.75), 2)
     sp_escalon = np.round(np.minimum(sp_base + 0.12, 1.88), 2)
@@ -291,7 +262,6 @@ def main():
     setpoints[:mitad, :] = sp_base
     setpoints[mitad:, :] = sp_escalon
 
-    # 4. Inicializar MPC y ejecutar simulación en lazo cerrado
     mpc = ControladorMPC_XGBoost(
         modelo_xgb=modelo_mpc,
         scaler_x=sx,
@@ -328,7 +298,6 @@ def main():
         d_actual = datos_sim[N_LAGS + k, 0:4]
         y_actual_medido = hist_actual[0, 7:9]
 
-        # Acción integral con anti-windup para mantener error dentro de +/- 0.1 mg/L
         err_k = setpoints[k] - y_actual_medido
         error_integral = np.clip(error_integral + err_k, -0.30, 0.30)
         sp_ventana_ef = setpoints[k + 1 : k + 1 + NP_PREDICCION] + GANANCIA_INTEGRAL * error_integral
@@ -336,7 +305,6 @@ def main():
         u_opt, costo_k = mpc.calcular_accion(hist_actual, d_actual, u_anterior, sp_ventana_ef)
         dt_ms = (time.perf_counter() - t0) * 1000.0
 
-        # Evaluar planta virtual con la dosis óptima u_opt
         x_planta = construir_batch_features(hist_actual[np.newaxis, :, :])
         y_siguiente = planta_virtual.predict(sx.transform(x_planta))[0]
 
@@ -349,19 +317,14 @@ def main():
         hist_actual = np.vstack([nuevo_reg, hist_actual[:-1]])
         u_anterior = u_opt.copy()
 
-    # ==========================================================================
-    # 5. VERIFICACIÓN DE LAS 4 ESPECIFICACIONES DEL CUADRO 3.3
-    # ==========================================================================
     sp_eval = setpoints[:n_sim]
 
-    # Spec 1: Cloro residual dentro de [0.5, 2.0] mg/L
     cl_min = float(hist_y_mpc.min())
     cl_max = float(hist_y_mpc.max())
     cumple_rango = (cl_min >= 0.50) and (cl_max <= 2.00)
     est_1 = "Cumplida" if cumple_rango else "No cumplida"
     res_1 = f"El cloro simulado se mantuvo entre {cl_min:.2f} y {cl_max:.2f} ppm"
 
-    # Spec 2: Banda de +/- 0.1 mg/L respecto a la consigna (antes y después del escalón)
     err_n20_antes = float(np.max(np.abs(sp_eval[5:mitad, 0] - hist_y_mpc[5:mitad, 0])))
     err_n20_desp = float(np.mean(np.abs(sp_eval[mitad + 8 :, 0] - hist_y_mpc[mitad + 8 :, 0])))
     err_n20a_antes = float(np.max(np.abs(sp_eval[5:mitad, 1] - hist_y_mpc[5:mitad, 1])))
@@ -380,7 +343,6 @@ def main():
         f"N20A: error máx {err_n20a_antes:.2f} ppm antes y {err_n20a_desp:.2f} ppm después"
     )
 
-    # Spec 3: Reducción de la dosis de al menos 10%
     dosis_hist_prom = float(u_manual.mean())
     dosis_mpc_prom = float(hist_u_mpc.mean())
     reduccion_pct = ((dosis_hist_prom - dosis_mpc_prom) / max(dosis_hist_prom, 1e-6)) * 100.0
@@ -391,7 +353,6 @@ def main():
         f"(reducción del {reduccion_pct:.1f}%)"
     )
 
-    # Spec 4: Cálculo en menos de 500 ms por ciclo
     tiempo_medio_ms = float(hist_tiempos_ms.mean())
     tiempo_max_ms = float(hist_tiempos_ms.max())
     cumple_tiempo = tiempo_medio_ms < 500.0
@@ -433,12 +394,8 @@ def main():
     print(f"Reducción de la dosis de al menos 10 \\% & {res_3.replace('%', '\\%')} & {est_3} \\\\")
     print(f"Cálculo en menos de 500 ms por ciclo & {res_4} & {est_4} \\\\")
 
-    # ==========================================================================
-    # GRÁFICAS DE VALIDACIÓN DEL CUADRO 3.3
-    # ==========================================================================
     t_eje = np.arange(n_sim)
 
-    # Gráfica 1: Seguimiento de consigna con banda +/- 0.1 mg/L y límites sanitarios
     fig1, axes1 = plt.subplots(2, 1, figsize=(12.5, 7.2), dpi=130, sharex=True)
     nombres_y = ["Cl_Residual_N20", "Cl_Residual_N20A"]
     for i in range(2):
@@ -463,7 +420,6 @@ def main():
     plt.tight_layout()
     fig1.savefig(ruta_out / "1_mpc_seguimiento_banda_sanitaria.png", dpi=180)
 
-    # Gráfica 2: Comparación de dosis (Ahorro >= 10%) y tiempo de cómputo (< 500 ms)
     fig2, axes2 = plt.subplots(2, 1, figsize=(12.5, 6.8), dpi=130, sharex=True)
     dosis_total_hist = u_manual.sum(axis=1)
     dosis_total_mpc = hist_u_mpc.sum(axis=1)
@@ -483,16 +439,13 @@ def main():
 
     plt.tight_layout()
     fig2.savefig(ruta_out / "2_mpc_ahorro_dosis_y_tiempo_ciclo.png", dpi=180)
-    # ==========================================================================
-    # 6. MÉTRICAS DEL CUADRO 5.5 (LAZO CERRADO - 120 PASOS)
-    # ==========================================================================
+
     rmse_n20 = float(np.sqrt(mean_squared_error(sp_eval[:, 0], hist_y_mpc[:, 0])))
     rmse_n20a = float(np.sqrt(mean_squared_error(sp_eval[:, 1], hist_y_mpc[:, 1])))
 
     mae_n20 = float(mean_absolute_error(sp_eval[:, 0], hist_y_mpc[:, 0]))
     mae_n20a = float(mean_absolute_error(sp_eval[:, 1], hist_y_mpc[:, 1]))
 
-    # Error con signo (y_mpc - setpoint) estabilizado antes y después del escalón
     err_signo_antes_n20 = hist_y_mpc[10:mitad, 0] - sp_eval[10:mitad, 0]
     err_signo_antes_n20a = hist_y_mpc[10:mitad, 1] - sp_eval[10:mitad, 1]
 

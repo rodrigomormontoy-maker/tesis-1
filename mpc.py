@@ -1,17 +1,3 @@
-"""
-PTAP Miguel de la Cuba Ibarra
-SCRIPT 4 - Controlador Predictivo Basado en Modelo (MPC + XGBoost)
-==================================================================
-Implementa un controlador MPC en lazo cerrado utilizando el modelo XGBoost
-entrenado (80% datos) sobre el escenario de validación (20% datos).
-
-Salidas (carpeta resultados/mpc/):
-    - parametros_y_metricas_mpc.csv
-    - simulacion_lazo_cerrado_mpc.csv
-    - 1_mpc_seguimiento_setpoint.png
-    - 2_mpc_acciones_control_dosis.png
-    - 3_mpc_funcion_costo_y_error.png
-"""
 import argparse
 import os
 import sys
@@ -28,38 +14,30 @@ from sklearn.multioutput import MultiOutputRegressor
 from sklearn.preprocessing import StandardScaler
 import xgboost as xgb
 
-# ==============================================================================
-# CONFIGURACIÓN DEL CONTROLADOR MPC (Edita estos valores si lo deseas)
-# ==============================================================================
 CSV_ENTRADA       = "resultados/datos_filtrados.csv"
 CARPETA_SALIDA    = "resultados/mpc"
-N_LAGS            = 8       # Rezagos temporales del modelo XGBoost
-TRAIN_FRAC        = 0.80    # 80% entrenamiento / 20% pruebas
-PASOS_SIMULACION  = 120     # Duración de la simulación en lazo cerrado
+N_LAGS            = 8
+TRAIN_FRAC        = 0.80
+PASOS_SIMULACION  = 120
 
-# Horizontes del MPC
-NP_PREDICCION     = 10      # Horizonte de predicción (Np)
-NC_CONTROL        = 3       # Horizonte de control (Nc)
+NP_PREDICCION     = 10
+NC_CONTROL        = 3
 
-# Pesos de la función de costo J
-PESO_Q            = np.array([100.0, 100.0])       # Penalización error [N20, N20A]
-PESO_R            = np.array([2.0, 1.5, 1.5])      # Penalización cambio dosis [PreCl, N20, N20A]
-PESO_SOFT_Y       = 10000.0                        # Penalización violación límites salida
+PESO_Q            = np.array([100.0, 100.0])
+PESO_R            = np.array([2.0, 1.5, 1.5])
+PESO_SOFT_Y       = 10000.0
 
-# Restricciones físicas y operativas (ppm)
-U_MIN             = np.array([0.0, 0.0, 0.0])      # Dosis mínima bombas
-U_MAX             = np.array([5.0, 5.0, 5.0])      # Dosis máxima bombas
-DU_MAX            = np.array([0.35, 0.35, 0.35])   # Cambio máximo por paso (slew-rate)
-Y_MIN             = np.array([0.60, 0.60])         # Límite inferior cloro residual
-Y_MAX             = np.array([2.50, 2.50])         # Límite superior cloro residual
+U_MIN             = np.array([0.0, 0.0, 0.0])
+U_MAX             = np.array([5.0, 5.0, 5.0])
+DU_MAX            = np.array([0.35, 0.35, 0.35])
+Y_MIN             = np.array([0.60, 0.60])
+Y_MAX             = np.array([2.50, 2.50])
 
-# Parámetros del optimizador estocástico vectorial (Cross-Entropy Method)
-CEM_MUESTRAS      = 240     # Trayectorias candidatas evaluadas en paralelo por iteración
-CEM_ELITE         = 30      # Mejores trayectorias conservadas
-CEM_ITERACIONES   = 6       # Iteraciones de refinamiento por paso de control
+CEM_MUESTRAS      = 240
+CEM_ELITE         = 30
+CEM_ITERACIONES   = 6
 
 MOSTRAR_GRAFICOS  = True
-# ==============================================================================
 
 PERTURBACIONES = ["Q_Ingreso_Ls", "Turbidez_NTU", "pH_Bocatoma", "pH_Decantada"]
 CONTROL        = ["PreCl_ppm", "PreCl_N20_ppm", "PreCl_N20A_ppm"]
@@ -69,7 +47,6 @@ SEED           = 42
 
 
 def construir_dataset_lags(df, n_lags):
-    """Construye X (lags 1..n_lags de las 9 variables) e y (salidas actuales)."""
     partes = [df[SALIDAS]]
     for col in TODAS_VARS:
         for lag in range(1, n_lags + 1):
@@ -81,17 +58,11 @@ def construir_dataset_lags(df, n_lags):
 
 
 def construir_batch_features(hist_batch, n_lags):
-    """
-    Convierte un historial 3D de forma (M, n_lags, 9) al formato exacto (M, 9*n_lags)
-    esperado por StandardScaler y XGBoost:
-    [var0_lag1..lagN, var1_lag1..lagN, ..., var8_lag1..lagN].
-    """
     M = hist_batch.shape[0]
     return np.transpose(hist_batch, (0, 2, 1)).reshape(M, -1)
 
 
 class ControladorMPC_XGBoost:
-    """Controlador Predictivo No Lineal basado en XGBoost autoregresivo."""
 
     def __init__(
         self,
@@ -132,18 +103,11 @@ class ControladorMPC_XGBoost:
         self.rng = np.random.default_rng(seed)
 
     def evaluar_trayectorias(self, hist_inicial, d_actual, u_anterior, setpoints_np, U_cand):
-        """
-        Evalúa en paralelo M secuencias de control U_cand de forma (M, Nc, 3)
-        sobre el horizonte Np usando el modelo XGBoost.
-        Devuelve el vector de costos J de forma (M,).
-        """
         M = U_cand.shape[0]
-        # Buffer de historial: (M, n_lags, 9), fila 0 es t-1
         hist = np.repeat(hist_inicial[np.newaxis, :, :], M, axis=0)
         costo_y = np.zeros(M, dtype=np.float64)
         costo_soft = np.zeros(M, dtype=np.float64)
 
-        # 1. Costo por tasa de cambio de control (Delta u) en Nc
         costo_du = np.zeros(M, dtype=np.float64)
         u_prev = np.repeat(u_anterior[np.newaxis, :], M, axis=0)
         for j in range(self.Nc):
@@ -151,38 +115,27 @@ class ControladorMPC_XGBoost:
             costo_du += np.sum((du ** 2) * self.R, axis=1)
             u_prev = U_cand[:, j, :]
 
-        # 2. Rollout recursivo del modelo XGBoost sobre Np
         d_rep = np.repeat(d_actual[np.newaxis, :], M, axis=0)
         for j in range(self.Np):
-            # Acción de control aplicada en el paso j (move blocking si j >= Nc)
             u_step = U_cand[:, min(j, self.Nc - 1), :]
 
-            # Predicción de y(k+j+1) con XGBoost
             X_batch = construir_batch_features(hist, self.n_lags)
             X_scaled = self.sx.transform(X_batch)
-            y_pred = self.modelo.predict(X_scaled)  # (M, 2)
+            y_pred = self.modelo.predict(X_scaled)
 
-            # Error de seguimiento respecto al setpoint
             err = y_pred - setpoints_np[j]
             costo_y += np.sum((err ** 2) * self.Q, axis=1)
 
-            # Penalización suave por violación de límites operativos de cloro residual
             viol_low = np.maximum(0.0, self.y_min - y_pred)
             viol_high = np.maximum(0.0, y_pred - self.y_max)
             costo_soft += self.peso_soft * np.sum(viol_low ** 2 + viol_high ** 2, axis=1)
 
-            # Desplazar historial hacia atrás y colocar [d_actual, u_step, y_pred] en lag 1
-            nuevo_registro = np.concatenate([d_rep, u_step, y_pred], axis=1)  # (M, 9)
+            nuevo_registro = np.concatenate([d_rep, u_step, y_pred], axis=1)
             hist = np.concatenate([nuevo_registro[:, np.newaxis, :], hist[:, :-1, :]], axis=1)
 
         return costo_y + costo_du + costo_soft
 
     def calcular_accion(self, hist_inicial, d_actual, u_anterior, setpoints_np):
-        """
-        Resuelve el problema de optimización MPC en el instante k.
-        Retorna: u_optimo (3,), costo_minimo (float), trayectoria_y_pred (Np, 2).
-        """
-        # Inicializar distribución alrededor de u_anterior
         media = np.tile(u_anterior, (self.Nc, 1))
         std = np.tile(self.du_max * 0.8, (self.Nc, 1))
 
@@ -190,13 +143,10 @@ class ControladorMPC_XGBoost:
         mejor_J = np.inf
 
         for _ in range(self.n_iters):
-            # Generar M secuencias candidatas de incrementos y proyectar restricciones
             ruido = self.rng.normal(0.0, 1.0, size=(self.M, self.Nc, 3))
             U_cand = media[np.newaxis, :, :] + std[np.newaxis, :, :] * ruido
-            # Incluir explícitamente la media actual como candidato determinista
             U_cand[0] = media
 
-            # Proyección secuencial de restricciones de tasa (Delta u) y amplitud (u)
             u_prev = np.repeat(u_anterior[np.newaxis, :], self.M, axis=0)
             for j in range(self.Nc):
                 u_j = np.clip(U_cand[:, j, :], u_prev - self.du_max, u_prev + self.du_max)
@@ -266,7 +216,6 @@ def main():
     os.makedirs(ruta_out, exist_ok=True)
     sns.set_theme(style="whitegrid")
 
-    # 1. Cargar datos y dividir 80% aprendizaje / 20% prueba
     df = pd.read_csv(ruta_csv)
     if "timestamp" in df.columns:
         df = df.sort_values("timestamp").set_index("timestamp")
@@ -282,7 +231,6 @@ def main():
     sx = StandardScaler()
     Xtr_s = sx.fit_transform(Xtr)
 
-    # 2. Entrenar Modelo Predictivo Interno del MPC (XGBoost sobre 80% train)
     print("Entrenando modelo predictivo interno XGBoost (80% datos)...")
     t0 = time.time()
     modelo_mpc = MultiOutputRegressor(
@@ -300,14 +248,12 @@ def main():
     modelo_mpc.fit(Xtr_s, ytr)
     print(f"Modelo interno XGBoost listo en {time.time() - t0:.2f} s.")
 
-    # Planta virtual independiente para simular respuesta física con ligera discrepancia modelo-planta
     print("Inicializando simulador de proceso PTAP...")
     planta_virtual = ExtraTreesRegressor(
         n_estimators=120, max_depth=14, random_state=SEED + 10, n_jobs=-1
     )
     planta_virtual.fit(Xtr_s, ytr)
 
-    # 3. Definir trayectoria de referencia (Setpoint) adaptada al rango real de operación
     n_sim = min(a.pasos, len(df_test) - N_LAGS - NP_PREDICCION)
     mediana_cl = float(np.median(df_test[SALIDAS].iloc[:n_sim].values))
     sp_base = round(np.clip(mediana_cl, 0.90, 1.80), 2)
@@ -315,13 +261,11 @@ def main():
 
     imprimir_formulacion(sp_base, sp_escalon)
 
-    # Vector de setpoints (n_sim + Np, 2)
     mitad = n_sim // 2
     setpoints = np.zeros((n_sim + NP_PREDICCION, 2))
     setpoints[:mitad, :] = sp_base
     setpoints[mitad:, :] = sp_escalon
 
-    # 4. Inicializar controlador MPC y ejecutar simulación en lazo cerrado
     mpc = ControladorMPC_XGBoost(
         modelo_xgb=modelo_mpc,
         scaler_x=sx,
@@ -342,17 +286,15 @@ def main():
         seed=SEED,
     )
 
-    # Historial inicial: filas [0 .. N_LAGS-1] del conjunto de prueba (invertido para que lag1 esté en fila 0)
     datos_sim = df_test.values
-    hist_actual = datos_sim[:N_LAGS][::-1].copy()  # (N_LAGS, 9)
-    u_anterior = hist_actual[0, 4:7].copy()         # Última dosis aplicada
+    hist_actual = datos_sim[:N_LAGS][::-1].copy()
+    u_anterior = hist_actual[0, 4:7].copy()
 
     hist_y_mpc = np.zeros((n_sim, 2))
     hist_u_mpc = np.zeros((n_sim, 3))
     hist_costos = np.zeros(n_sim)
     hist_tiempos_step = np.zeros(n_sim)
 
-    # Registros históricos reales (operación manual sin MPC) para comparar
     y_manual = datos_sim[N_LAGS : N_LAGS + n_sim, 7:9]
     u_manual = datos_sim[N_LAGS : N_LAGS + n_sim, 4:7]
 
@@ -360,23 +302,19 @@ def main():
     t_sim_ini = time.time()
     for k in range(n_sim):
         t_step = time.time()
-        d_actual = datos_sim[N_LAGS + k, 0:4]  # Perturbaciones reales de la bocatoma en k
+        d_actual = datos_sim[N_LAGS + k, 0:4]
         sp_ventana = setpoints[k + 1 : k + 1 + NP_PREDICCION]
 
-        # Resolver optimización MPC
         u_opt, costo_k = mpc.calcular_accion(hist_actual, d_actual, u_anterior, sp_ventana)
 
-        # Aplicar u_opt a la planta virtual y obtener medición y(k+1)
         x_planta = construir_batch_features(hist_actual[np.newaxis, :, :], N_LAGS)
         y_siguiente = planta_virtual.predict(sx.transform(x_planta))[0]
 
-        # Guardar resultados del paso k
         hist_u_mpc[k] = u_opt
         hist_y_mpc[k] = y_siguiente
         hist_costos[k] = costo_k
-        hist_tiempos_step[k] = (time.time() - t_step) * 1000.0  # en ms
+        hist_tiempos_step[k] = (time.time() - t_step) * 1000.0
 
-        # Actualizar buffer de estados para k+1
         nuevo_reg = np.concatenate([d_actual, u_opt, y_siguiente])
         hist_actual = np.vstack([nuevo_reg, hist_actual[:-1]])
         u_anterior = u_opt.copy()
@@ -390,7 +328,6 @@ def main():
 
     print(f"Simulación MPC completada en {time.time() - t_sim_ini:.2f} s.\n")
 
-    # 5. Calcular métricas de desempeño del controlador MPC
     sp_eval = setpoints[:n_sim]
     rmse_n20 = float(np.sqrt(mean_squared_error(sp_eval[:, 0], hist_y_mpc[:, 0])))
     rmse_n20a = float(np.sqrt(mean_squared_error(sp_eval[:, 1], hist_y_mpc[:, 1])))
@@ -425,7 +362,6 @@ def main():
     print("=" * 80)
     print(resumen.to_string(index=False))
 
-    # Guardar serie completa de simulación
     df_res = pd.DataFrame(
         {
             "paso": np.arange(n_sim),
@@ -442,9 +378,6 @@ def main():
     )
     df_res.to_csv(ruta_out / "simulacion_lazo_cerrado_mpc.csv", index=False)
 
-    # ==========================================================================
-    # GRÁFICA 1: Seguimiento de Referencia (Setpoint) en Lazo Cerrado
-    # ==========================================================================
     t_eje = np.arange(n_sim)
     fig1, axes1 = plt.subplots(2, 1, figsize=(12.5, 7), dpi=130, sharex=True)
     nombres_y = ["Cl_Residual_N20", "Cl_Residual_N20A"]
@@ -463,9 +396,6 @@ def main():
     plt.tight_layout()
     fig1.savefig(ruta_out / "1_mpc_seguimiento_setpoint.png", dpi=180)
 
-    # ==========================================================================
-    # GRÁFICA 2: Acciones de Control Óptimas Calculadas por el MPC (Dosis)
-    # ==========================================================================
     fig2, axes2 = plt.subplots(3, 1, figsize=(12.5, 8), dpi=130, sharex=True)
     nombres_u = ["PreCl_ppm (Cabecera)", "PreCl_N20_ppm (Línea N20)", "PreCl_N20A_ppm (Línea N20A)"]
     colores_u = ["#0F766E", "#2563EB", "#7C3AED"]
@@ -482,9 +412,6 @@ def main():
     plt.tight_layout()
     fig2.savefig(ruta_out / "2_mpc_acciones_control_dosis.png", dpi=180)
 
-    # ==========================================================================
-    # GRÁFICA 3: Evolución de la Función de Costo J(k) y Error de Seguimiento
-    # ==========================================================================
     fig3, axes3 = plt.subplots(2, 1, figsize=(12.5, 6.2), dpi=130, sharex=True)
     axes3[0].plot(t_eje, hist_costos, color="#B91C1C", lw=1.8)
     axes3[0].axvline(mitad, color="#0F172A", ls="--", lw=1.1, label="Cambio de Setpoint (+0.15 ppm)")

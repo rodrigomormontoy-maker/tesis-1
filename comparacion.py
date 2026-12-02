@@ -1,10 +1,3 @@
-"""
-PTAP Miguel de la Cuba Ibarra
-SCRIPT 2 - Comparacion XGBoost vs LSTM (datos ya filtrados)
-===========================================================
-Adaptado para ejecutarse directamente en VS Code (boton Play) o desde terminal.
-Lee el CSV que genera 1_depurado_spearman.py (resultados/datos_filtrados.csv).
-"""
 import argparse
 import os
 import sys
@@ -20,20 +13,16 @@ from sklearn.multioutput import MultiOutputRegressor
 from sklearn.preprocessing import StandardScaler
 import xgboost as xgb
 
-# ==============================================================================
-# CONFIGURACIÓN RÁPIDA PARA VS CODE (Edita estos valores si lo deseas)
-# ==============================================================================
-CSV_ENTRADA      = "resultados/datos_filtrados.csv"  # Salida generada por el Script 1
-CARPETA_SALIDA   = "resultados"                      # Carpeta donde se guardan tablas y gráficos
-N_LAGS           = 8                                 # Cantidad de rezagos (lags) por variable
-TRAIN_FRAC       = 0.8                               # 80% entrenamiento / 20% prueba
-EPOCHS           = 25                                # Épocas de entrenamiento para LSTM
-BATCH_SIZE       = 64                                # Tamaño de lote para LSTM
-MUESTRAS_GRAF    = 150                               # Cantidad de muestras de prueba a graficar
-SIN_LAGS_SALIDA  = False                             # True = predice sin usar Cl_Residual pasado
-SKIP_LSTM        = False                             # True = omite LSTM (útil si no tienes TensorFlow)
-MOSTRAR_GRAFICOS = True                              # True = abre el gráfico en pantalla al terminar
-# ==============================================================================
+CSV_ENTRADA      = "resultados/datos_filtrados.csv"
+CARPETA_SALIDA   = "resultados"
+N_LAGS           = 8
+TRAIN_FRAC       = 0.8
+EPOCHS           = 25
+BATCH_SIZE       = 64
+MUESTRAS_GRAF    = 150
+SIN_LAGS_SALIDA  = False
+SKIP_LSTM        = False
+MOSTRAR_GRAFICOS = True
 
 PERTURBACIONES = ["Q_Ingreso_Ls", "Turbidez_NTU", "pH_Bocatoma", "pH_Decantada"]
 CONTROL        = ["PreCl_ppm", "PreCl_N20_ppm", "PreCl_N20A_ppm"]
@@ -42,7 +31,6 @@ SEED = 42
 
 
 def construir_lags(df, n_lags, con_lags_salida):
-    """Devuelve X (DataFrame), y (DataFrame) y la persistencia y(t-1)."""
     feature_cols = PERTURBACIONES + CONTROL
     cols_con_lag = feature_cols + (SALIDAS if con_lags_salida else [])
     partes = [df[SALIDAS]]
@@ -68,7 +56,6 @@ def metricas(y_true, y_pred):
 
 
 def resolver_rutas(csv_arg, out_arg):
-    """Busca el CSV relativo al directorio de trabajo o junto al script."""
     base_script = Path(__file__).resolve().parent
     ruta_csv = Path(csv_arg)
     if not ruta_csv.is_absolute() and not ruta_csv.exists():
@@ -135,7 +122,6 @@ def main():
     preds["Persistencia"] = Pte
     tiempos["Persistencia"] = 0.0
 
-    # --- XGBoost ---
     print("\nEntrenando XGBoost...")
     t0 = time.time()
     m_xgb = MultiOutputRegressor(
@@ -152,7 +138,6 @@ def main():
     preds["XGBoost"] = m_xgb.predict(Xte_s)
     tiempos["XGBoost"] = time.time() - t0
 
-    # --- LSTM ---
     if not a.skip_lstm:
         try:
             import tensorflow as tf
@@ -181,7 +166,6 @@ def main():
         preds["LSTM"] = sy.inverse_transform(m_lstm.predict(Xte_l, verbose=0))
         tiempos["LSTM"] = time.time() - t0
 
-    # --- Tabla ---
     filas = []
     for nombre, p in preds.items():
         m = metricas(yte, p)
@@ -214,7 +198,6 @@ def main():
             "El R2 alto viene de que el cloro cambia muy poco entre muestras."
         )
 
-    # --- Grafica ---
     sns.set_theme(style="whitegrid", palette="muted")
     n = min(a.muestras, len(yte))
     fig, axes = plt.subplots(len(SALIDAS), 1, figsize=(12, 3.5 * len(SALIDAS)), dpi=120)

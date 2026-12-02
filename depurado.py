@@ -1,9 +1,3 @@
-"""
-PTAP Miguel de la Cuba Ibarra
-SCRIPT 1 - Depurado/filtrado de senales + reporte de Spearman
-=============================================================
-Adaptado para ejecutarse directamente en VS Code (boton Play) o desde terminal.
-"""
 import argparse
 import os
 import sys
@@ -14,35 +8,29 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
-# ==============================================================================
-# CONFIGURACIÓN RÁPIDA PARA VS CODE (Edita estos valores si lo deseas)
-# ==============================================================================
-CSV_ENTRADA      = "PTAP_dataset.csv"  # Nombre o ruta de tu archivo CSV
-CARPETA_SALIDA   = "resultados"        # Carpeta donde se guardarán los reportes
-MODO             = "colab"             # "colab" (recorta) o "estricto" (elimina inválidos)
-VENTANA          = 3                   # Media móvil centrada (1 = sin suavizado)
-FREQ             = "1min"              # "1min", "10min", "30min", "1h"
-MIN_FRAC         = 0.5                 # Fracción mínima de datos válidos al remuestrear
-MOSTRAR_GRAFICOS = True                # True = abre ventanas con los gráficos al terminar
-# ==============================================================================
+CSV_ENTRADA      = "PTAP_dataset.csv"
+CARPETA_SALIDA   = "resultados"
+MODO             = "colab"
+VENTANA          = 3
+FREQ             = "1min"
+MIN_FRAC         = 0.5
+MOSTRAR_GRAFICOS = True
 
 PERTURBACIONES = ["Q_Ingreso_Ls", "Turbidez_NTU", "pH_Bocatoma", "pH_Decantada"]
 CONTROL        = ["PreCl_ppm", "PreCl_N20_ppm", "PreCl_N20A_ppm"]
 SALIDAS        = ["Cl_Residual_N20", "Cl_Residual_N20A"]
 VARS           = PERTURBACIONES + CONTROL + SALIDAS
 
-# Rangos fisicos del Colab
 RANGOS = {
     "Q_Ingreso_Ls": (0.0, 3.0),
     "Turbidez_NTU": (0.0, 2500.0),
     "pH_Bocatoma": (5.0, 10.0),
     "pH_Decantada": (5.0, 10.0),
 }
-RANGO_DEFAULT = (0.0, 15.0)  # dosis y cloro residual
+RANGO_DEFAULT = (0.0, 15.0)
 
 
 def filtro_colab(x):
-    """Recorta (clip) a rangos fisicos. Devuelve (x_filtrado, reporte)."""
     x = x.copy()
     rep = {}
     for c in VARS:
@@ -54,7 +42,6 @@ def filtro_colab(x):
 
 
 def filtro_estricto(x, q_min=0.5, turb_max=1990.0, dosis_max=5.0):
-    """Elimina (NaN) los datos invalidos en vez de recortarlos."""
     x = x.copy()
     rep = {}
 
@@ -88,7 +75,6 @@ def filtro_estricto(x, q_min=0.5, turb_max=1990.0, dosis_max=5.0):
 
 
 def suavizar(x, ventana):
-    """Media movil centrada. No rellena los datos que ya estaban vacios."""
     if ventana <= 1:
         return x
     s = x.rolling(window=ventana, min_periods=1, center=True).mean()
@@ -124,7 +110,6 @@ def heat(ax, m, titulo, vmin=-1, vmax=1, cmap="coolwarm", size=8):
 
 
 def resolver_rutas(csv_arg, out_arg):
-    """Busca el CSV relativo al directorio de trabajo o junto al script."""
     base_script = Path(__file__).resolve().parent
     ruta_csv = Path(csv_arg)
     if not ruta_csv.is_absolute() and not ruta_csv.exists():
@@ -171,9 +156,7 @@ def main():
     x0 = df[VARS].astype(float)
     print(f"Dataset: {len(x0)} filas | modo={a.modo} | ventana={a.ventana} | freq={a.freq}")
 
-    # ANTES
     antes = x0.dropna()
-    # FILTRADO
     x1, rep = filtro_colab(x0) if a.modo == "colab" else filtro_estricto(x0)
     x1 = suavizar(x1, a.ventana)
     x1 = remuestrear(x1, a.freq, a.min_frac)
@@ -222,7 +205,6 @@ def main():
     plt.tight_layout()
     plt.savefig(ruta_out / "spearman_filtrado.png", dpi=200, bbox_inches="tight")
 
-    # Lo que mas se relaciona con el cloro residual
     print("\nSpearman de cada variable de entrada con el cloro residual (filtrado):")
     print(s1.loc[PERTURBACIONES + CONTROL, SALIDAS].round(2).to_string())
     print(f"\nArchivos guardados en: {ruta_out}")

@@ -1,10 +1,3 @@
-"""
-PTAP Miguel de la Cuba Ibarra
-SCRIPT 3 - Ajuste de Hiperparámetros de XGBoost (Split 80/20 + 5 Gráficas)
-=========================================================================
-Evalúa 5 configuraciones distintas de XGBoost sobre los datos filtrados
-y genera 5 gráficas diagnósticas para seleccionar el modelo óptimo.
-"""
 import argparse
 import os
 import sys
@@ -20,24 +13,19 @@ from sklearn.multioutput import MultiOutputRegressor
 from sklearn.preprocessing import StandardScaler
 import xgboost as xgb
 
-# ==============================================================================
-# CONFIGURACIÓN RÁPIDA PARA VS CODE (Edita estos valores si lo deseas)
-# ==============================================================================
-CSV_ENTRADA      = "resultados/datos_filtrados.csv"   # Salida del Script 1
-CARPETA_SALIDA   = "resultados/tuning_xgboost"        # Carpeta para tablas y 5 gráficas
-N_LAGS           = 8                                  # Rezagos temporales (lags)
-TRAIN_FRAC       = 0.80                               # 80% entrenamiento / 20% prueba
-MUESTRAS_ZOOM    = 180                                # Muestras a mostrar en la Gráfica 1
-SIN_LAGS_SALIDA  = False                              # True = predice sin Cl_Residual pasado
-MOSTRAR_GRAFICOS = True                               # True = abre las 5 gráficas al terminar
-# ==============================================================================
+CSV_ENTRADA      = "resultados/datos_filtrados.csv"
+CARPETA_SALIDA   = "resultados/tuning_xgboost"
+N_LAGS           = 8
+TRAIN_FRAC       = 0.80
+MUESTRAS_ZOOM    = 180
+SIN_LAGS_SALIDA  = False
+MOSTRAR_GRAFICOS = True
 
 PERTURBACIONES = ["Q_Ingreso_Ls", "Turbidez_NTU", "pH_Bocatoma", "pH_Decantada"]
 CONTROL        = ["PreCl_ppm", "PreCl_N20_ppm", "PreCl_N20A_ppm"]
 SALIDAS        = ["Cl_Residual_N20", "Cl_Residual_N20A"]
 SEED = 42
 
-# Las 5 configuraciones de XGBoost a evaluar
 CONFIGURACIONES_XGB = [
     {
         "nombre": "1. Base Colab (80 arb, d=5, lr=0.05)",
@@ -87,7 +75,6 @@ CONFIGURACIONES_XGB = [
 
 
 def construir_lags(df, n_lags, con_lags_salida):
-    """Construye la matriz de rezagos X, salidas y, y referencia de persistencia."""
     feature_cols = PERTURBACIONES + CONTROL
     cols_con_lag = feature_cols + (SALIDAS if con_lags_salida else [])
     partes = [df[SALIDAS]]
@@ -150,7 +137,6 @@ def main():
     os.makedirs(ruta_out, exist_ok=True)
     sns.set_theme(style="whitegrid")
 
-    # 1. Carga y preparación temporal
     df = pd.read_csv(ruta_csv)
     if "timestamp" in df.columns:
         df = df.sort_values("timestamp").set_index("timestamp")
@@ -172,12 +158,10 @@ def main():
     Xtr_s = sx.fit_transform(Xtr)
     Xte_s = sx.transform(Xte)
 
-    # 2. Entrenamiento de las 5 configuraciones
     modelos_entrenados = {}
     predicciones = {}
     filas_resultados = []
 
-    # Referencia Persistencia
     m_pers = calcular_metricas(yte, Pte)
     m_pers["Configuracion"] = "Referencia: Persistencia y(t-1)"
     m_pers["Corto"] = "Persistencia"
@@ -227,7 +211,6 @@ def main():
     ]
     tabla[cols_orden].to_csv(ruta_out / "tabla_tuning_xgboost.csv", index=False)
 
-    # Identificar la mejor configuración de XGBoost (menor RMSE promedio)
     solo_xgb = tabla[tabla["Corto"] != "Persistencia"].copy()
     idx_mejor = solo_xgb["RMSE_Promedio"].idxmin()
     mejor_nombre = tabla.loc[idx_mejor, "Configuracion"]
@@ -235,7 +218,6 @@ def main():
     mejor_pred = predicciones[mejor_nombre]
     mejor_modelo = modelos_entrenados[mejor_nombre]
 
-    # Imprimir resumen en consola
     vista = tabla[cols_orden].copy()
     for c in vista.columns:
         if c.startswith("R2_"):
@@ -248,9 +230,6 @@ def main():
     print(vista.to_string(index=False))
     print(f"\n>>> MEJOR CONFIGURACIÓN XGBOOST: {mejor_nombre}")
 
-    # ==========================================================================
-    # GRÁFICA 1: Comparación de series temporales (Zoom en conjunto de prueba)
-    # ==========================================================================
     n_zoom = min(a.muestras, len(yte))
     paleta = ["#0284C7", "#16A34A", "#D97706", "#9333EA", "#E11D48"]
     estilos = ["--", "-.", ":", "--", "-."]
@@ -276,14 +255,10 @@ def main():
     plt.tight_layout()
     fig1.savefig(ruta_out / "1_comparacion_series_temporales.png", dpi=180)
 
-    # ==========================================================================
-    # GRÁFICA 2: Comparación de RMSE y R² por configuración y línea
-    # ==========================================================================
     fig2, axes2 = plt.subplots(1, 2, figsize=(13, 5.2), dpi=130)
     x_pos = np.arange(len(solo_xgb))
     ancho = 0.36
 
-    # Subgráfica RMSE
     b1 = axes2[0].bar(x_pos - ancho / 2, solo_xgb["RMSE_Cl_Residual_N20"], width=ancho, label="N20", color="#0284C7")
     b2 = axes2[0].bar(x_pos + ancho / 2, solo_xgb["RMSE_Cl_Residual_N20A"], width=ancho, label="N20A", color="#0D9488")
     axes2[0].set_title("Error Cuadrático Medio (RMSE - menor es mejor)", fontweight="bold")
@@ -294,7 +269,6 @@ def main():
     axes2[0].bar_label(b1, fmt="%.4f", fontsize=7.5, padding=2)
     axes2[0].bar_label(b2, fmt="%.4f", fontsize=7.5, padding=2)
 
-    # Subgráfica R2
     b3 = axes2[1].bar(x_pos - ancho / 2, solo_xgb["R2_Cl_Residual_N20"] * 100, width=ancho, label="N20", color="#2563EB")
     b4 = axes2[1].bar(x_pos + ancho / 2, solo_xgb["R2_Cl_Residual_N20A"] * 100, width=ancho, label="N20A", color="#7C3AED")
     axes2[1].set_title("Coeficiente de Determinación R² (% - mayor es mejor)", fontweight="bold")
@@ -311,9 +285,6 @@ def main():
     plt.tight_layout()
     fig2.savefig(ruta_out / "2_metricas_rmse_r2.png", dpi=180)
 
-    # ==========================================================================
-    # GRÁFICA 3: Compromiso Tiempo de Entrenamiento vs. Precisión (RMSE Medio)
-    # ==========================================================================
     fig3, ax3 = plt.subplots(figsize=(9.5, 5.2), dpi=130)
     scatter = ax3.scatter(
         solo_xgb["Tiempo_s"],
@@ -341,11 +312,7 @@ def main():
     plt.tight_layout()
     fig3.savefig(ruta_out / "3_tradeoff_tiempo_error.png", dpi=180)
 
-    # ==========================================================================
-    # GRÁFICA 4: Dispersión Real vs. Predicho (Mejor Modelo XGBoost)
-    # ==========================================================================
     fig4, axes4 = plt.subplots(1, 2, figsize=(12, 5.2), dpi=130)
-    # Submuestreo visual si el test es muy grande para evitar saturar el renderizado
     paso_vis = max(1, len(yte) // 5000)
     for i, sal in enumerate(SALIDAS):
         ax = axes4[i]
@@ -364,12 +331,8 @@ def main():
     plt.tight_layout()
     fig4.savefig(ruta_out / "4_dispersion_real_vs_predicho.png", dpi=180)
 
-    # ==========================================================================
-    # GRÁFICA 5: Top 12 Variables más Importantes + Distribución de Residuos
-    # ==========================================================================
     fig5, axes5 = plt.subplots(1, 2, figsize=(13.5, 5.5), dpi=130)
 
-    # Importancia promedio entre los dos regresores de salida (N20 y N20A)
     imp_n20 = mejor_modelo.estimators_[0].feature_importances_
     imp_n20a = mejor_modelo.estimators_[1].feature_importances_
     imp_media = (imp_n20 + imp_n20a) / 2.0
@@ -383,7 +346,6 @@ def main():
     axes5[0].set_title(f"Top 12 Variables más Influyentes ({mejor_corto})", fontweight="bold")
     axes5[0].set_xlabel("Importancia relativa (%)")
 
-    # Distribución de residuos (Real - Predicho)
     for i, sal in enumerate(SALIDAS):
         residuos = yte[:, i] - mejor_pred[:, i]
         sns.kdeplot(residuos, ax=axes5[1], fill=True, alpha=0.35, lw=2, label=f"{sal} (std={residuos.std():.4f})")
